@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Оптимизация изображений</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; color: #222; }
+    form { display: grid; gap: 12px; max-width: 420px; padding: 16px; border: 1px solid #ddd; border-radius: 8px; }
+    label { display: grid; gap: 4px; }
+    button { padding: 8px 14px; cursor: pointer; }
+    #message { min-height: 1.4em; font-weight: 600; }
+    #message.error { color: #c62828; }
+    #message.success { color: #2e7d32; }
+    #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 10px; display: grid; gap: 6px; align-content: start; }
+    .card img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Оптимизация изображений</h1>
+
+  <form id="form">
+    <label>Файл (JPEG, PNG, WebP; до 5 МБ)
+      <input type="file" name="image" accept="image/*" required>
+    </label>
+    <label>Текст водяного знака (необязательно)
+      <input type="text" name="watermark" maxlength="30" placeholder="© Моё имя">
+    </label>
+    <label>
+      <span>Качество WebP: <output id="qualityValue">80</output></span>
+      <input type="range" name="quality" min="30" max="95" value="80">
+    </label>
+    <button type="submit">Загрузить</button>
+  </form>
+
+  <p id="message" role="status"></p>
+
+  <h2>Галерея</h2>
+  <p id="empty" hidden>Пока ничего не загружено.</p>
+  <div id="gallery"></div>
+
+  <script>
+    const form = document.querySelector('#form');
+    const message = document.querySelector('#message');
+    const gallery = document.querySelector('#gallery');
+    const empty = document.querySelector('#empty');
+    const submit = form.querySelector('button');
+
+    form.elements.quality.addEventListener('input', (e) => {
+      document.querySelector('#qualityValue').textContent = e.target.value;
+    });
+
+    function showMessage(text, type = '') {
+      message.textContent = text;
+      message.className = type;
+    }
+    async function api(url, options) {
+      const res = await fetch(url, options);
+      if (res.status === 204) return null;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`Ошибка ${res.status}: ${data.error || res.statusText}`);
+      return data;
+    }
+
+    const formatSize = (bytes) =>
+      bytes < 1024 * 1024
+        ? `${(bytes / 1024).toFixed(1)} КБ`
+        : `${(bytes / 1024 / 1024).toFixed(2)} МБ`;
+
+    function element(tag, props) {
+      return Object.assign(document.createElement(tag), props);
+    }
+
+    function createCard(item) {
+      const card = element('div', { className: 'card' });
+      const saved = item.savedPercent >= 0
+        ? `Экономия: ${item.savedPercent}%`
+        : `Файл стал больше на ${-item.savedPercent}%`;
+
+      const remove = element('button', { type: 'button', textContent: 'Удалить' });
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+          await api(`/api/images/${item.id}`, { method: 'DELETE' });
+          showMessage('Изображение удалено', 'success');
+          await loadGallery();
+        } catch (err) {
+          showMessage(err.message, 'error');
+          remove.disabled = false;
+        }
+      });
+
+      card.append(
+        element('img', { src: item.thumbUrl, alt: 'Превью' }),
+        element('div', { textContent: `Исходный формат: ${item.format.toUpperCase()}` }),
+        element('div', { textContent: `Вес: ${formatSize(item.originalSize)} → ${formatSize(item.processedSize)}` }),
+        element('div', { textContent: saved }),
+        element('div', { textContent: `Размер: ${item.width}×${item.height}` }),
+        element('a', { href: item.fullUrl, target: '_blank', textContent: 'Полная версия' }),
+        remove
+      );
+      return card;
+    }
+
+    async function loadGallery() {
+      const items = await api('/api/images');
+      gallery.replaceChildren(...items.map(createCard));
+      empty.hidden = items.length > 0;
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      submit.disabled = true;
+      showMessage('Загрузка…');
+      try {
+        // Content-Type не задаём: браузер сам добавит boundary
+        await api('/api/images', { method: 'POST', body: new FormData(form) });
+        form.elements.image.value = '';
+        showMessage('Изображение загружено', 'success');
+        await loadGallery();
+      } catch (err) {
+        showMessage(err.message, 'error');
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    loadGallery().catch((err) => showMessage(err.message, 'error'));
+  </script>
+</body>
+</html>
